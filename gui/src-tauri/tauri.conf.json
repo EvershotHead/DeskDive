@@ -1,0 +1,43 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "DeskDive",
+  "version": "0.4.2",
+  "identifier": "com.deskdive.desktop",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://127.0.0.1:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "DeskDive · 桌面智能体",
+        "width": 1380,
+        "height": 880,
+        "minWidth": 1080,
+        "minHeight": 700,
+        "decorations": false,
+        "resizable": true,
+        "center": true,
+        "shadow": true,
+        "visible": false,
+        "backgroundColor": "#0E1015"
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": [
+      "icons/icon.ico",
+      "icons/icon.png"
+    ],
+    "copyright": "MIT OR Apache-2.0",
+    "shortDescription": "DeskDive 桌面智能体工作台",
+    "longDescription": "DeskDive 现代化图形界面：实时对话控制、屏幕预览、模型路由、用量历史与 Coding Agent 接入。"
+  }
+}

@@ -867,6 +867,45 @@ async fn execute(mut cli: Cli) -> Result<(), Error> {
         )?;
         return Ok(());
     }
+    if matches!(cli.command, Some(Command::Gui)) {
+        let gui_bin = std::env::var_os("DESKDIVE_GUI_BIN")
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::current_exe().ok().and_then(|exe| {
+                    let candidate = exe
+                        .parent()?
+                        .join(format!("deskdive-gui{}", std::env::consts::EXE_SUFFIX));
+                    candidate.is_file().then_some(candidate)
+                })
+            });
+        let Some(gui_bin) = gui_bin else {
+            let msg = if output_locale(&cli) == Locale::ZhCn {
+                "未找到 deskdive-gui 图形界面程序。请将 deskdive-gui 与 deskdive 放在同一目录，或设置环境变量 DESKDIVE_GUI_BIN。"
+            } else {
+                "deskdive-gui binary not found beside deskdive. Place deskdive-gui next to deskdive or set DESKDIVE_GUI_BIN."
+            };
+            return Err(msg.into());
+        };
+        let mut cmd = std::process::Command::new(&gui_bin);
+        cmd.stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        if let Some(cfg) = &cli.config {
+            cmd.arg("--config").arg(cfg);
+        }
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0000_0008); // DETACHED_PROCESS
+        }
+        let child = cmd.spawn()?;
+        print_result_localized(
+            &serde_json::json!({"launched": true, "pid": child.id()}),
+            cli.json,
+            output_locale(&cli),
+        )?;
+        return Ok(());
+    }
     // These commands must work before onboarding and never start a desktop.
     match cli.command.take() {
         Some(Command::Credential(action)) => {

@@ -84,6 +84,8 @@ pub enum Command {
     Credential(CredentialCommand),
     /// Open the terminal console.
     Ui,
+    /// Open the modern DeskDive desktop GUI (use `deskdive ui` for the terminal console).
+    Gui,
     #[command(subcommand)]
     /// Manage the resident daemon.
     Daemon(DaemonCommand),

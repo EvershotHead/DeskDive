@@ -54,7 +54,11 @@ pub async fn run(
     let mut writing = false;
     let mut failed = false;
     let mut pending = false;
-    eprintln!("Type a command, /resume or quit. {HINT_DOUBLE_ESC}.");
+    if locale == Locale::ZhCn {
+        eprintln!("请输入指令后按回车执行；输入 /resume 恢复会话，quit 退出。双击 Esc 急停。");
+    } else {
+        eprintln!("Type a command, /resume or quit. {HINT_DOUBLE_ESC}.");
+    }
     show(initial.state, initial.pause_cause, locale);
     if initial.state == SessionState::Terminated {
         return Ok(());
@@ -139,7 +143,11 @@ pub async fn run(
                 match result {
                     Ok(()) => {
                         if reconnect {
-                            eprintln!("Physical input monitor reconnected. Press or move on desktop, then run /resume.");
+                            if locale == Locale::ZhCn {
+                                eprintln!("物理输入监听已重新连接。请在桌面移动或点击一次鼠标，然后输入 /resume 恢复。");
+                            } else {
+                                eprintln!("Physical input monitor reconnected. Press or move on desktop, then run /resume.");
+                            }
                         } else {
                             if !resume {
                                 pending = matches!(control.status().await?.state, SessionState::Running | SessionState::Reviewing);
@@ -149,7 +157,11 @@ pub async fn run(
                     }
                     Err(ControlError::Blocked(_)) if interactive => {
                         failed = true;
-                        eprintln!("Use /reconnect if the monitor disconnected, /resume after a pause, or finish the current review.");
+                        if locale == Locale::ZhCn {
+                            eprintln!("监听断开时请用 /reconnect；暂停后请用 /resume；若正在等待确认，请先处理屏幕上的确认卡片。");
+                        } else {
+                            eprintln!("Use /reconnect if the monitor disconnected, /resume after a pause, or finish the current review.");
+                        }
                     }
                     Err(ControlError::Model(deskdive::models::ModelError::Unavailable(reason))) if interactive => {
                         failed = true;
@@ -157,7 +169,11 @@ pub async fn run(
                     }
                     Err(ControlError::Desktop(e)) if interactive => {
                         failed = true;
-                        eprintln!("{e}. Use /reconnect after restoring physical input.");
+                        if locale == Locale::ZhCn {
+                            eprintln!("{e}。恢复物理输入连接后可尝试 /reconnect。");
+                        } else {
+                            eprintln!("{e}. Use /reconnect after restoring physical input.");
+                        }
                     }
                     Err(error) => return Err(error.into()),
                 }
@@ -168,7 +184,11 @@ pub async fn run(
         println!();
     }
     if failed {
-        return Err("The command did not finish.".into());
+        return Err(if locale == Locale::ZhCn {
+            "指令未能正常完成。".into()
+        } else {
+            "The command did not finish.".into()
+        });
     }
     Ok(())
 }
@@ -181,6 +201,13 @@ async fn show_attached(host: &IpcHost) -> Result<(), Error> {
         status.settings.locale,
     );
     Ok(())
+}
+
+async fn status_locale(host: &IpcHost) -> Locale {
+    host.daemon_status()
+        .await
+        .map(|status| status.settings.locale)
+        .unwrap_or_else(|_| Locale::detect_system())
 }
 
 /// IPC v2 returns a terminal acknowledgement per prompt. Closing the console
@@ -206,16 +233,29 @@ pub async fn attached(host: &IpcHost, prompt: Option<String>) -> Result<(), Erro
             "/resume" => host.resume().await?,
             "/reconnect" => return Err("Reconnect the monitor at the resident desktop".into()),
             _ => {
+                let locale = status_locale(host).await;
                 let outcome = host.command(IpcRequest::Prompt { text: line }).await;
                 let status = show_attached(host).await;
                 match outcome? {
-                    Some(CommandOutcome::Failed) => return Err("Command failed".into()),
-                    Some(CommandOutcome::Cancelled | CommandOutcome::Stopped) => {
-                        return Err("Command cancelled".into());
+                    Some(CommandOutcome::Failed) => {
+                        return Err(if locale == Locale::ZhCn {
+                            "指令执行失败，请查看诊断日志了解详情。".into()
+                        } else {
+                            "Command failed".into()
+                        });
                     }
-                    Some(CommandOutcome::Planned) => eprintln!("Planned"),
+                    Some(CommandOutcome::Cancelled | CommandOutcome::Stopped) => {
+                        return Err(if locale == Locale::ZhCn {
+                            "指令已取消或被停止。".into()
+                        } else {
+                            "Command cancelled".into()
+                        });
+                    }
+                    Some(CommandOutcome::Planned) => {
+                        eprintln!("{}", if locale == Locale::ZhCn { "已生成计划（未执行）" } else { "Planned" })
+                    }
                     Some(CommandOutcome::AppliedUnverified) => {
-                        eprintln!("Applied without verification")
+                        eprintln!("{}", if locale == Locale::ZhCn { "已执行动作（未经结果验证）" } else { "Applied without verification" })
                     }
                     Some(CommandOutcome::Completed) | None => {}
                 }

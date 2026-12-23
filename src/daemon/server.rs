@@ -6,7 +6,7 @@ use crate::{
     },
     control::{
         CommandOrigin, ControlError, ControlHandle, DesktopClaim, ExecutionMode,
-        SessionResetOutcome, SessionResetReason, SessionState,
+        SessionEvent, SessionResetOutcome, SessionResetReason, SessionState,
     },
     desktop::DesktopBackend,
     host::{Host, HostError, HostObservation, LocalHost, ObserveResult},
@@ -51,6 +51,8 @@ struct Resident {
     routes: BTreeMap<String, (UplinkKind, Arc<dyn UplinkAdaptor>)>,
     job: Mutex<Option<Job>>,
     progress: std::sync::Mutex<VecDeque<jobs::JobProgress>>,
+    session_events: Arc<std::sync::Mutex<VecDeque<SessionEventEntry>>>,
+    session_event_seq: Arc<std::sync::atomic::AtomicU64>,
     desktop: Option<Arc<dyn DesktopBackend>>,
     tray: Arc<dyn crate::tray::TrayHost>,
     recording: Option<RecordingController>,
@@ -120,6 +122,44 @@ impl From<Failure> for IpcResponse {
             },
         }
     }
+}
+
+fn localized_error_message(code: &str, fallback: &str) -> String {
+    let zh = match code {
+        "busy" => "桌面控制权正被其他会话或客户端占用，请稍候再试。",
+        "blocked" => "会话当前处于暂停或受限状态，请先恢复会话或重置会话。",
+        "invalid_request" => "请求参数无效，请检查输入内容。",
+        "invalid_data" => "配置或数据格式无效，请检查配置文件。",
+        "control_unavailable" => "本地控制服务暂不可用，请尝试重启守护进程。",
+        "not_found" => "未找到请求的目标或配置项。",
+        "revision_conflict" => "数据已被其他操作更新，请刷新后重试。",
+        "io_error" => "本地文件读写失败，请检查目录权限和磁盘空间。",
+        "muted" => "麦克风已静音，无法提交语音指令。",
+        "empty_prompt" => "指令内容不能为空。",
+        "invalid_origin" => "非法的指令来源。",
+        "brain_disabled" => "尚未配置主模型（Brain）。请在「模型与路由」页面添加模型并绑定 Brain 角色。",
+        "session_busy" => "当前有任务正在执行，请等待完成或先点击「停止」。",
+        "command_aborted" => "指令执行被中断。",
+        "local_mode_change_required" => "降低安全限制需要在本地修改配置并重启守护进程后才能生效。",
+        "settings_unavailable" => "无法写入配置文件，请检查配置文件权限。",
+        "history_unavailable" => "无法读取历史记录。",
+        "history_not_found" => "未找到可回放的历史轨迹（部分回合没有空间操作记录）。",
+        "replay_unavailable" => "当前环境不支持轨迹回放。",
+        "memory_unavailable" => "无法读写记忆文件。",
+        "memory_reload_failed" => "记忆已保存，但未能重新加载到当前会话。",
+        "memory_saved_reload_failed" => "记忆已写入本地文件，但会话内刷新失败。",
+        "no_ffmpeg" => "未检测到 ffmpeg，无法录制视频。请先安装 ffmpeg 并加入 PATH。",
+        "clean_unsupported" => "当前平台不支持纯净画面录制。",
+        "disk_full" => "录屏已达到设定的磁盘容量上限。",
+        "not_active" => "当前没有在进行的录屏任务。",
+        "already_active" => "录屏已经在进行中。",
+        "permission_denied" => "权限不足，请在系统设置中授予录屏与辅助功能权限。",
+        "unavailable" => "该功能在当前守护进程中不可用（可能未配置录屏或音频设备）。",
+        "console_unavailable" => "无法启动图形界面或终端控制台。",
+        "unknown_variant" | "invalid_data_frame" => "守护进程版本较旧，不支持该请求。建议升级 deskdive。",
+        _ => return fallback.to_owned(),
+    };
+    zh.to_owned()
 }
 
 impl From<HostObservation> for IpcResponse {
@@ -228,8 +268,8 @@ impl DaemonServer {
             hud_style: hud_override.map_or(app.ui.hud_style, |h| h.style),
             ..Default::default()
         };
-        Ok(Self(Arc::new(Resident {
-            host: LocalHost::new(control).with_monitor(app.control.monitor_id.clone()),
+        let server = Self(Arc::new(Resident {
+            host: LocalHost::new(control.clone()).with_monitor(app.control.monitor_id.clone()),
             root,
             active_route,
             overlay,
@@ -247,13 +287,17 @@ impl DaemonServer {
             routes,
             job: Mutex::new(None),
             progress: Default::default(),
+            session_events: Arc::default(),
+            session_event_seq: Arc::default(),
             desktop,
             tray: tray.unwrap_or_else(|| Arc::new(crate::tray::NoopTrayHost)),
             recording: None,
             watcher: None,
             voice_device: None,
             panel: Default::default(),
-        })))
+        }));
+        server.spawn_session_events_bridge(control);
+        Ok(server)
     }
 
     /// Attach the local operator's recorder before cloning the server.
@@ -550,13 +594,110 @@ impl DaemonServer {
     }
 
     pub async fn request(&self, request: IpcRequest) -> IpcResponse {
-        self.dispatch(request).await.unwrap_or_else(Into::into)
+        let locale = self.0.settings.borrow().locale;
+        match self.dispatch(request).await {
+            Ok(response) => response,
+            Err(error) => {
+                let mut response = IpcResponse::from(error);
+                if locale == crate::i18n::Locale::ZhCn
+                    && let IpcResponse::Error { code, message } = &mut response
+                {
+                    *message = localized_error_message(code, message);
+                }
+                response
+            }
+        }
     }
+
+    fn spawn_session_events_bridge(&self, control: ControlHandle) {
+        if tokio::runtime::Handle::try_current().is_err() {
+            return;
+        }
+        let cancel = self.0.cancel.clone();
+        let journal = self.0.session_events.clone();
+        let seq_counter = self.0.session_event_seq.clone();
+        tokio::spawn(async move {
+            let mut rx = match control.events().await {
+                Ok(rx) => rx,
+                Err(_) => return,
+            };
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => break,
+                    event = rx.recv() => match event {
+                        Ok(event) => {
+                            let (kind, text) = match event {
+                                SessionEvent::State(state) => {
+                                    let tag = serde_json::to_value(state)
+                                        .ok()
+                                        .and_then(|v| v.as_str().map(str::to_owned))
+                                        .unwrap_or_else(|| format!("{state:?}"));
+                                    (SessionEventKind::State, tag)
+                                }
+                                SessionEvent::Text(text) => (SessionEventKind::Text, text),
+                                SessionEvent::Error(reason) => (SessionEventKind::Error, reason),
+                            };
+                            if text.is_empty() {
+                                continue;
+                            }
+                            let seq = seq_counter
+                                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                                + 1;
+                            let timestamp_ms = std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map(|d| d.as_millis() as u64)
+                                .unwrap_or_default();
+                            let mut guard = journal.lock().unwrap();
+                            if guard.len() >= 2_000 {
+                                guard.pop_front();
+                            }
+                            guard.push_back(SessionEventEntry {
+                                seq,
+                                timestamp_ms,
+                                kind,
+                                text,
+                            });
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    }
+                }
+            }
+        });
+    }
+
+    fn session_event_page(&self, after_seq: u64, limit: Option<usize>) -> SessionEventPage {
+        let limit = limit.unwrap_or(200).clamp(1, 1_000);
+        let journal = self.0.session_events.lock().unwrap();
+        let entries: Vec<SessionEventEntry> = journal
+            .iter()
+            .filter(|entry| entry.seq > after_seq)
+            .take(limit)
+            .cloned()
+            .collect();
+        let next_cursor = entries.last().map_or(after_seq, |entry| entry.seq);
+        let latest_seq = self
+            .0
+            .session_event_seq
+            .load(std::sync::atomic::Ordering::Relaxed);
+        SessionEventPage {
+            entries,
+            next_cursor,
+            latest_seq,
+        }
+    }
+
     async fn dispatch(&self, request: IpcRequest) -> Response {
         use IpcRequest::*;
         let control = self.control();
         match request {
             Status | StatusCurrent => return Ok(IpcResponse::Status(self.status().await?)),
+            SessionEvents { after_seq, limit } => {
+                return Ok(IpcResponse::SessionEvents(
+                    self.session_event_page(after_seq, limit),
+                ));
+            }
             Prompt { text } => return self.run_prompt(GrantOwner::Cli, text).await,
             Observe(request) => return Ok(self.0.host.observe(request, None).await?.into()),
             ObserveRoi { request, roi } => {
@@ -919,6 +1060,25 @@ const LINUX_TERMINAL_LAUNCHERS: &[(&str, &[&str])] = &[
 
 fn spawn_console(exe: &std::path::Path, config_path: &std::path::Path) -> bool {
     use std::process::{Command, Stdio};
+    // Prefer the modern desktop GUI when shipped alongside the CLI binary.
+    let gui_bin = exe.parent().map(|dir| {
+        dir.join(format!(
+            "deskdive-gui{}",
+            std::env::consts::EXE_SUFFIX
+        ))
+    });
+    if let Some(gui) = gui_bin.filter(|p| p.is_file()) {
+        let mut cmd = Command::new(&gui);
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        if config_path.exists() {
+            cmd.arg("--config").arg(config_path);
+        }
+        if cmd.spawn().is_ok() {
+            return true;
+        }
+    }
     let mut ui_args: Vec<std::ffi::OsString> = Vec::new();
     if config_path.exists() {
         ui_args.push("--config".into());

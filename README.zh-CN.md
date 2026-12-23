@@ -40,6 +40,36 @@ DeskDive 为任意大模型或现有 Coding Agent 提供低延迟截屏、键鼠
 
 ---
 
+## 本分支新增：现代化桌面图形界面与全中文汉化（Fork）
+
+本 fork 在保留原生 Rust 轻量内核与本地安全门控的基础上，新增了一个基于 **Tauri v2（Rust 原生后端 + WebView2）+ React + Tailwind CSS** 的现代桌面图形工作台，并完成**全界面简体中文汉化（默认中文，可切换 English）**，彻底解决原版只有终端字符界面（TUI）难以使用的问题。
+
+| 界面预览 | 说明 |
+| --- | --- |
+| ![DeskDive 中文实时工作台（深色）](assets/gui/console-dark.png) | **实时工作台（深色）**：流式文字回复、场景快捷指令、执行模式切换、实时屏幕预览、录屏与快捷控制 |
+| ![DeskDive 中文实时工作台（浅色）](assets/gui/console-light.png) | **实时工作台（浅色）**：清爽浅色主题与深浅色一键切换 |
+| ![模型与路由](assets/gui/models-dark.png) | **模型与路由**：五角色可视化绑定、国内外模型预设模板、连通性测速与 API Key 安全管理 |
+| ![诊断与日志](assets/gui/diagnostics-dark.png) | **诊断与日志**：一键自检/完整诊断/鉴权握手，结果中文化展示与守护进程日志查看 |
+| ![偏好设置](assets/gui/settings-dark.png) | **偏好设置**：九宫格悬浮窗位置选择、安全策略、录屏截图与可视化偏好设置 |
+
+**图形界面亮点：**
+- **全中文体验**：默认简体中文，涵盖工作台、模型配置、错误提示、诊断结果、设置项与三步新手配置向导；切换 English 会同时联动原生 HUD 与 TUI 语言。
+- **实时流式对话与屏幕预览**：新增 `session_events` IPC 事件日志，实时展示模型流式文字、运行状态与错误详情；支持内嵌实时屏幕预览（自动排除悬浮窗）。
+- **安全的模型与密钥管理**：内置 DeepSeek、Gemini Live、通义千问 Omni、Kimi、智谱 GLM、Claude、OpenAI、本地 Ollama 等预设；API Key 通过 stdin 写入私有 ACL 文件，绝不暴露于命令行。
+- **完整的生态接入**：一键为 Claude Code、Codex、Cursor、OpenCode 等注册 MCP 工具；查看用量趋势、操作历史轨迹回放与记忆库管理。
+
+**启动图形界面：**
+```sh
+# 方式一：直接双击运行（与 deskdive 可执行文件放在同一目录）
+deskdive-gui
+
+# 方式二：通过 CLI 拉起图形界面
+deskdive gui
+```
+> 源码构建与目录结构详见 [gui/README.md](gui/README.md)。原版终端界面仍可通过 `deskdive ui` 使用。
+
+---
+
 ## 安装
 
 ### 通过 Coding Agent 安装并接入
@@ -132,7 +162,7 @@ DeskDive 分为四层：交互入口层（`ui`、`cli`、`mcp`、`uplink`、原�
 | **模型支持** | 任意模型，五个角色可独立配置 | 仅限 OpenAI 模型 |
 | **支持平台** | Linux（X11 和 Wayland）、macOS、Windows | macOS 与 Windows ChatGPT 桌面端（无 Linux） |
 | **分发与成本** | 单个 ~10–14 MB 可执行文件；本地零费用或自带 Key | ChatGPT Pro（`$100–$500/月`）或 Business Premium（`$125/月`）；Plus / Business Standard 限时每周 1 小时试用到 2027 年 1 月 2 日 |
-| **接入形态** | TUI（8 种语言）、19 个 CLI（`--json`）、MCP、本地 ACP | 消费级桌面界面 |
+| **接入形态** | 现代图形界面（Tauri，简体中文）、TUI（8 种语言）、19 个 CLI（`--json`）、MCP、本地 ACP | 消费级桌面界面 |
 
 *对比信息核对截至 2026 年 12 月 20 日。*
 

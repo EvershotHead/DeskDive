@@ -10,7 +10,8 @@ use uuid::Uuid;
 
 use super::{
     DaemonServer, DaemonStatus, GrantOwner, InstanceMetadata, JobRef, PromptReceipt,
-    RuntimeSettings, RuntimeSettingsPatch, SteerReceipt, UplinkInfo, UplinkProgressPage,
+    RuntimeSettings, RuntimeSettingsPatch, SessionEventPage, SteerReceipt, UplinkInfo,
+    UplinkProgressPage,
 };
 #[cfg(unix)]
 #[path = "ipc/unix.rs"]
@@ -115,6 +116,12 @@ pub enum IpcRequest {
     RecordStart,
     RecordStop,
     RecordStatus,
+    SessionEvents {
+        #[serde(default)]
+        after_seq: u64,
+        #[serde(default)]
+        limit: Option<usize>,
+    },
     Shutdown,
 }
 
@@ -173,6 +180,7 @@ pub enum IpcResponse {
     Steered(SteerReceipt),
     UplinkProgress(UplinkProgressPage),
     Recording(crate::recording::RecordingStatus),
+    SessionEvents(SessionEventPage),
     Error {
         code: String,
         message: String,

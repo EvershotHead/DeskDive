@@ -1,6 +1,12 @@
 # Rust build artifacts
 /target/
 **/*.rs.bk
+/gui/src-tauri/target/
+/gui/src-tauri/gen/
+
+# Frontend dependencies and build output
+/gui/node_modules/
+/gui/dist/
 
 # Environment and credentials
 .env

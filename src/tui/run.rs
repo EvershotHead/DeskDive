@@ -1240,7 +1240,11 @@ pub async fn run_with_session(
                 let width = f.area().width;
                 let x = margin(width);
                 f.render_widget(
-                    Line::from("Steer delivery unknown. Not retried.")
+                    Line::from(if app.settings.locale == Locale::ZhCn {
+                        "指令下发结果未知，未自动重试。"
+                    } else {
+                        "Steer delivery unknown. Not retried."
+                    })
                         .style(app.ui().style(false, true)),
                     Rect::new(x, 1, width.saturating_sub(2 * x), 1),
                 );

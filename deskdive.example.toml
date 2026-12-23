@@ -29,7 +29,7 @@ wayland_monitor = false
 wayland_restore_token = false
 
 [ui]
-locale = "en"
+locale = "zh-CN"
 hud_style = "pill"
 hud_anchor = "top-right"
 hud_scale = 1.0

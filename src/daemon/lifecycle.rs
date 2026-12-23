@@ -142,3 +142,29 @@ pub struct DaemonStatus {
     #[serde(default)]
     pub voice_device: crate::audio::VoiceDeviceState,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SessionEventKind {
+    State,
+    Text,
+    Error,
+}
+
+/// One entry in the resident session's bounded event journal for GUI clients.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionEventEntry {
+    pub seq: u64,
+    pub timestamp_ms: u64,
+    pub kind: SessionEventKind,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SessionEventPage {
+    pub entries: Vec<SessionEventEntry>,
+    pub next_cursor: u64,
+    pub latest_seq: u64,
+}

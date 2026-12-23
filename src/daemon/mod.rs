@@ -15,7 +15,8 @@ pub use ipc::{
 };
 pub use lifecycle::{
     DaemonStatus, InstanceMetadata, RuntimeSettings, RuntimeSettingsPatch, SteerDelivery,
-    SteerReceipt, UplinkInfo, UplinkProgressEntry, UplinkProgressPage,
+    SteerReceipt, SessionEventEntry, SessionEventKind, SessionEventPage, UplinkInfo,
+    UplinkProgressEntry, UplinkProgressPage,
 };
 pub use server::DaemonServer;
 pub use uplink::{
