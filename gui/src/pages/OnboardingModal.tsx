@@ -105,7 +105,6 @@ export default function OnboardingModal({
   const [presetId, setPresetId] = useState("deepseek");
   const [model, setModel] = useState("deepseek-chat");
   const [endpoint, setEndpoint] = useState("https://api.deepseek.com");
-  const [apiKeyEnv, setApiKeyEnv] = useState("DEEPSEEK_API_KEY");
   const [apiKey, setApiKey] = useState("");
   const [showKey, setShowKey] = useState(false);
   const [autoStart, setAutoStart] = useState(true);
@@ -117,7 +116,6 @@ export default function OnboardingModal({
     setPresetId(p.id);
     setModel(p.model);
     setEndpoint(p.endpoint);
-    setApiKeyEnv(p.apiKeyEnv);
     setApiKey("");
   };
 
@@ -126,7 +124,8 @@ export default function OnboardingModal({
       kind: preset.kind,
       model: model.trim() || null,
       endpoint: endpoint.trim() || null,
-      api_key_env: apiKeyEnv.trim() || null,
+      api_key_env: null,
+      credential_name: null,
       thinking: preset.kind === "deepseek-chat" ? false : null,
     };
     if (preset.kind === "qwen-omni-realtime") {
@@ -134,15 +133,12 @@ export default function OnboardingModal({
     }
     setFinishing(true);
     try {
-      await api.saveProvider(preset.name, cfg, null);
+      await api.saveProvider(preset.name, cfg, null, apiKey.trim() || null, false);
       await api.bindRole("brain", preset.name, model.trim() || null);
       if (preset.liveVoice) {
         await api.bindRole("speech", "passthrough");
       } else {
         await api.bindRole("speech", "disabled");
-      }
-      if (apiKey.trim() && apiKeyEnv.trim()) {
-        await api.setCredential(apiKeyEnv.trim(), apiKey.trim());
       }
       await api.updateConfigValues({
         "ui.locale": "zh-CN",
@@ -285,33 +281,26 @@ export default function OnboardingModal({
           </div>
 
           <div className="space-y-3">
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="mb-1 block text-xs font-medium">模型 ID</label>
                 <input className="input mono text-xs" value={model} onChange={(e) => setModel(e.target.value)} />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium">密钥变量名</label>
+                <label className="mb-1 block text-xs font-medium">接口地址</label>
                 <input
                   className="input mono text-xs"
-                  value={apiKeyEnv}
-                  disabled={preset.keyless}
-                  onChange={(e) => setApiKeyEnv(e.target.value)}
-                  placeholder={preset.keyless ? "本地模型免密钥" : "DEEPSEEK_API_KEY"}
+                  value={endpoint}
+                  onChange={(e) => setEndpoint(e.target.value)}
+                  placeholder="留空使用预设默认地址"
                 />
               </div>
             </div>
-            {preset.kind === "openai-compat" || preset.kind === "deepseek-chat" || preset.kind === "ollama" ? (
-              <div>
-                <label className="mb-1 block text-xs font-medium">接口地址</label>
-                <input className="input mono text-xs" value={endpoint} onChange={(e) => setEndpoint(e.target.value)} />
-              </div>
-            ) : null}
 
             {!preset.keyless && (
-              <div>
-                <label className="mb-1 block text-xs font-medium">
-                  粘贴你的 API Key <span className="font-normal subtle">（加密权限保护地存入本机私有文件，可稍后填写）</span>
+              <div className="rounded-xl border p-3.5" style={{ borderColor: apiKey.trim() ? "var(--accent-border)" : "var(--border)", background: "var(--bg-input)" }}>
+                <label className="mb-1.5 block text-xs font-medium">
+                  API 密钥 <span className="font-normal subtle">（直接粘贴密钥即可，无需填写变量名）</span>
                 </label>
                 <div className="relative">
                   <input
@@ -329,6 +318,9 @@ export default function OnboardingModal({
                     {showKey ? <EyeOff size={15} /> : <Eye size={15} />}
                   </button>
                 </div>
+                <p className="mt-2 text-[11px] subtle leading-relaxed">
+                  密钥会与该供应商单独绑定保存在本机私有文件中，仅你的 Windows 账户可读取。也可以现在留空，稍后再填。
+                </p>
               </div>
             )}
             {preset.keyless && (
@@ -353,8 +345,8 @@ export default function OnboardingModal({
                 preset.keyless
                   ? "本地模型免密钥"
                   : apiKey.trim()
-                  ? `已填入（将写入私有文件 ${apiKeyEnv}）`
-                  : `稍后填入（变量名 ${apiKeyEnv}）`
+                  ? "已填入（与该供应商独立保存到本机私有文件）"
+                  : "稍后填入（可在模型页随时设置）"
               }
             />
           </div>

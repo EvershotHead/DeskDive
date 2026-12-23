@@ -61,8 +61,21 @@ export const api = {
   saveProvider: (
     name: string,
     provider: ProviderConfig,
-    originalName?: string | null
-  ) => call("save_provider", { name, originalName: originalName ?? null, provider }),
+    originalName?: string | null,
+    apiKey?: string | null,
+    clearApiKey?: boolean
+  ) =>
+    call("save_provider", {
+      name,
+      originalName: originalName ?? null,
+      provider,
+      apiKey: apiKey ?? null,
+      clearApiKey: clearApiKey ?? false,
+    }),
+  setProviderApiKey: (name: string, apiKey: string) =>
+    call("set_provider_api_key", { name, apiKey }),
+  clearProviderApiKey: (name: string) =>
+    call("clear_provider_api_key", { name }),
   removeProvider: (name: string) => call("remove_provider", { name }),
   bindRole: (role: string, provider: string, model?: string | null) =>
     call("bind_role", { role, provider, model: model || null }),

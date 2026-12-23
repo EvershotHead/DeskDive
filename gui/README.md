@@ -9,7 +9,7 @@
 ## 功能一览
 
 - **实时工作台**：自然语言流式对话（打字机实时回复、执行耗时、结果状态徽章、错误详情）、预设场景快捷指令、四种执行模式切换（标准 / 逐步确认 / 模拟演练 / 仅作引导）、高危确认本地安全横幅提示、物理输入接管暂停与恢复、实时屏幕画面预览（自动排除 DeskDive 悬浮窗、显示器切换、指针位置标记、3 秒自动刷新）、步频与悬浮窗样式快捷调整、屏幕录屏一键开始/停止。
-- **模型与路由**：Brain / Speech / Decide / Motor / Verify 五角色路由可视化绑定与模型覆盖；内置 DeepSeek、Gemini Live、通义千问 Omni、Gemini API、Kimi、智谱 GLM、OpenAI、Claude、本地 Ollama 与自定义 OpenAI 兼容端点预设；免密钥连通性探测（延迟与网络阶段中文诊断）；安全的 API Key 管理（通过标准输入写入 `~/.config/deskdive/env`，Windows 上自动设置仅当前用户 SID 可读的 ACL，绝不走命令行参数）。
+- **模型与路由**：Brain / Speech / Decide / Motor / Verify 五角色路由可视化绑定与模型覆盖；内置 DeepSeek、Gemini Live、通义千问 Omni、Gemini API、Kimi、智谱 GLM、OpenAI、Claude、本地 Ollama 与自定义 OpenAI 兼容端点预设；免密钥连通性探测（延迟与网络阶段中文诊断）；**直观的 API 密钥管理**——添加/编辑供应商时直接粘贴密钥即可，每个供应商独立槽位分别保存互不覆盖，界面完全不需要填写环境变量名；密钥通过标准输入写入 `~/.config/deskdive/env`（Windows 自动设置仅当前用户 SID 可读的 ACL，绝不走命令行参数）。
 - **用量与记录**：Token / 估算美元与参考人民币费用统计、缓存命中与跳帧节省指标、每日 Token 趋势柱状图、按角色与模型明细、操作历史时间线、空间轨迹坐标可视化与一键屏幕视觉回放。
 - **记忆库**：在线（守护进程同步）与离线（本地文件）双模读写、乐观版本并发保护、敏感密钥自动拦截提示。
 - **智能体接入**：一键为 Claude Code、Codex、Cursor、OpenCode、Antigravity、GitHub Copilot 注册或移除 MCP 服务（只改 `deskdive` 条目，不动用户已有模型配置），提供三种手动配置模板复制，以及本地 ACP Uplink 任务下发、进度拉取与 Steer 追加指令。
@@ -42,6 +42,8 @@ gui/
 2. **中文 IPC 错误消息**：当守护进程 locale 为 `zh-CN` 时，IPC `Error` 响应中的 `message` 返回自然中文描述（错误码 `code` 保持不变，机器协议完全不变）。
 3. **`deskdive gui` 子命令**：启动与 `deskdive` 同目录的 `deskdive-gui`（也支持 `DESKDIVE_GUI_BIN` 环境变量指定路径），支持 `--config` 透传。
 4. **托盘 / 快捷面板「打开控制台」**：若同级目录存在 `deskdive-gui` 则优先启动现代 GUI，否则回退到原终端 TUI。
+
+> 后续开发者 / AI Agent 请先阅读根目录的 [HANDOVER.zh-CN.md](../HANDOVER.zh-CN.md) 与 [AGENTS.md](../AGENTS.md)。
 
 ## 构建与运行
 

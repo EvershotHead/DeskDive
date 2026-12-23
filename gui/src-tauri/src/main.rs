@@ -666,15 +666,141 @@ async fn update_config_values(updates: BTreeMap<String, Value>) -> Result<Config
     get_config().await
 }
 
+/// Deterministic private slot name for a provider's own API key.
+/// Stored inside the owner-only env file, never exposed to the user as an env var.
+fn provider_key_slot(name: &str) -> String {
+    let mut body: String = name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' })
+        .collect();
+    body = body.trim_matches('_').to_owned();
+    if body.is_empty() || body.starts_with(|c: char| c.is_ascii_digit()) {
+        body = format!("P_{body}");
+    }
+    body.truncate(40);
+    format!("DESKDIVE_KEY_{body}")
+}
+
+fn existing_private_slot(p: &ProviderConfig) -> Option<String> {
+    p.credential_name
+        .clone()
+        .filter(|s| s.starts_with("DESKDIVE_KEY_"))
+        .or_else(|| {
+            p.api_key_env
+                .clone()
+                .filter(|s| s.starts_with("DESKDIVE_KEY_"))
+        })
+}
+
+fn is_local_keyless_default(p: &ProviderConfig) -> bool {
+    if p.kind.trim() == "ollama" {
+        return true;
+    }
+    p.kind.trim() == "openai-compat"
+        && p.endpoint
+            .as_deref()
+            .is_some_and(|e| e.contains("127.0.0.1") || e.contains("localhost"))
+}
+
+async fn write_private_secret(slot: &str, value: &str) -> Result<(), GuiError> {
+    let (ok, code, stdout, stderr) = run_cli_stdin(
+        &["credential", "set", slot, "--stdin"],
+        Some(format!("{value}\n")),
+        30,
+    )
+    .await?;
+    if !ok {
+        return Err(GuiError::new(
+            "credential_error",
+            format!("API 密钥写入私有文件失败（{code}）：{} {}", stdout.trim(), stderr.trim()),
+        ));
+    }
+    Ok(())
+}
+
+async fn remove_private_secret(slot: &str) -> Result<(), GuiError> {
+    let (ok, code, stdout, stderr) = run_cli(&["credential", "remove", slot], 20).await?;
+    if !ok {
+        return Err(GuiError::new(
+            "credential_error",
+            format!("API 密钥清除失败（{code}）：{} {}", stdout.trim(), stderr.trim()),
+        ));
+    }
+    Ok(())
+}
+
 #[tauri::command]
 async fn save_provider(
     name: String,
     original_name: Option<String>,
     provider: Value,
+    api_key: Option<String>,
+    clear_api_key: Option<bool>,
 ) -> Result<Value, GuiError> {
-    let provider: ProviderConfig = serde_json::from_value(provider)
+    let mut provider: ProviderConfig = serde_json::from_value(provider)
         .map_err(|e| GuiError::config(format!("模型供应商参数格式无效：{e}")))?;
     let path = config_path();
+    let old_provider = if path.exists() {
+        AppConfig::from_file(&path).ok().and_then(|app| {
+            original_name
+                .as_deref()
+                .and_then(|orig| app.providers.get(orig).cloned())
+        })
+    } else {
+        None
+    };
+
+    // Keep existing slot on edits (stable across renames); fresh slot per provider name on create.
+    let slot = old_provider
+        .as_ref()
+        .and_then(existing_private_slot)
+        .unwrap_or_else(|| provider_key_slot(&name));
+
+    let clearing = clear_api_key.unwrap_or(false);
+    let new_key = api_key.map(|k| k.trim().to_owned()).filter(|k| !k.is_empty());
+
+    if clearing {
+        remove_private_secret(&slot).await?;
+    } else if let Some(key) = new_key.as_deref() {
+        write_private_secret(&slot, key).await?;
+    }
+
+    let has_stored_key = if clearing {
+        false
+    } else if new_key.is_some() {
+        true
+    } else {
+        list_credentials().await.map(|list| list.contains(&slot)).unwrap_or(false)
+    };
+
+    if new_key.is_some() || clearing {
+        if is_local_keyless_default(&provider) && !has_stored_key {
+            provider.credential_name = None;
+            provider.api_key_env = None;
+        } else {
+            provider.credential_name = Some(slot.clone());
+            provider.api_key_env = Some(slot.clone());
+        }
+    } else {
+        // Editing without touching the key: preserve old explicit credential binding if present.
+        if let Some(old) = &old_provider {
+            if old.credential_name.is_some() || old.api_key_env.is_some() {
+                provider.credential_name = old.credential_name.clone();
+                provider.api_key_env = old.api_key_env.clone();
+            }
+        }
+        // Otherwise apply per-provider slot (or keyless default for local endpoints without key).
+        if provider.credential_name.is_none() && provider.api_key_env.is_none() {
+            if is_local_keyless_default(&provider) && !has_stored_key {
+                provider.credential_name = None;
+                provider.api_key_env = None;
+            } else {
+                provider.credential_name = Some(slot.clone());
+                provider.api_key_env = Some(slot.clone());
+            }
+        }
+    }
+
     tokio::task::spawn_blocking(move || -> Result<Value, GuiError> {
         let edit = match original_name {
             Some(orig) if !orig.trim().is_empty() => ModelEdit::Edit {
@@ -686,6 +812,74 @@ async fn save_provider(
         };
         let saved = save_model_edit(&path, edit)
             .map_err(|e| GuiError::config(format!("保存供应商失败：{e}")))?;
+        Ok(json!({ "providers": saved.providers, "routing": saved.routing }))
+    })
+    .await
+    .map_err(|e| GuiError::new("task", e.to_string()))?
+}
+
+#[tauri::command]
+async fn set_provider_api_key(name: String, api_key: String) -> Result<Value, GuiError> {
+    let clean = api_key.trim().to_owned();
+    if clean.is_empty() {
+        return Err(GuiError::config("API 密钥不能为空。"));
+    }
+    let path = config_path();
+    let mut provider = AppConfig::from_file(&path)
+        .map_err(|e| GuiError::config(format!("读取配置失败：{e}")))?
+        .providers
+        .get(&name)
+        .cloned()
+        .ok_or_else(|| GuiError::config(format!("未找到供应商「{name}」。")))?;
+    let slot = existing_private_slot(&provider).unwrap_or_else(|| provider_key_slot(&name));
+    write_private_secret(&slot, &clean).await?;
+    provider.credential_name = Some(slot.clone());
+    provider.api_key_env = Some(slot);
+
+    tokio::task::spawn_blocking(move || -> Result<Value, GuiError> {
+        let saved = save_model_edit(
+            &path,
+            ModelEdit::Edit {
+                original: name.clone(),
+                name,
+                provider,
+            },
+        )
+        .map_err(|e| GuiError::config(format!("绑定密钥失败：{e}")))?;
+        Ok(json!({ "providers": saved.providers, "routing": saved.routing }))
+    })
+    .await
+    .map_err(|e| GuiError::new("task", e.to_string()))?
+}
+
+#[tauri::command]
+async fn clear_provider_api_key(name: String) -> Result<Value, GuiError> {
+    let path = config_path();
+    let mut provider = AppConfig::from_file(&path)
+        .map_err(|e| GuiError::config(format!("读取配置失败：{e}")))?
+        .providers
+        .get(&name)
+        .cloned()
+        .ok_or_else(|| GuiError::config(format!("未找到供应商「{name}」。")))?;
+    let slot = existing_private_slot(&provider).unwrap_or_else(|| provider_key_slot(&name));
+    remove_private_secret(&slot).await?;
+    if is_local_keyless_default(&provider) {
+        provider.credential_name = None;
+        provider.api_key_env = None;
+    } else {
+        provider.credential_name = Some(slot.clone());
+        provider.api_key_env = Some(slot);
+    }
+    tokio::task::spawn_blocking(move || -> Result<Value, GuiError> {
+        let saved = save_model_edit(
+            &path,
+            ModelEdit::Edit {
+                original: name.clone(),
+                name,
+                provider,
+            },
+        )
+        .map_err(|e| GuiError::config(format!("更新配置失败：{e}")))?;
         Ok(json!({ "providers": saved.providers, "routing": saved.routing }))
     })
     .await
@@ -1226,6 +1420,8 @@ fn main() {
             save_config_raw,
             update_config_values,
             save_provider,
+            set_provider_api_key,
+            clear_provider_api_key,
             remove_provider,
             bind_role,
             test_provider,

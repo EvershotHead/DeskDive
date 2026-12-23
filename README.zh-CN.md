@@ -55,7 +55,7 @@ DeskDive 为任意大模型或现有 Coding Agent 提供低延迟截屏、键鼠
 **图形界面亮点：**
 - **全中文体验**：默认简体中文，涵盖工作台、模型配置、错误提示、诊断结果、设置项与三步新手配置向导；切换 English 会同时联动原生 HUD 与 TUI 语言。
 - **实时流式对话与屏幕预览**：新增 `session_events` IPC 事件日志，实时展示模型流式文字、运行状态与错误详情；支持内嵌实时屏幕预览（自动排除悬浮窗）。
-- **安全的模型与密钥管理**：内置 DeepSeek、Gemini Live、通义千问 Omni、Kimi、智谱 GLM、Claude、OpenAI、本地 Ollama 等预设；API Key 通过 stdin 写入私有 ACL 文件，绝不暴露于命令行。
+- **极简的模型与密钥管理**：添加/编辑供应商时直接粘贴 API 密钥即可（密码框显示/隐藏、留空不改、可一键清除），每个供应商独立槽位保存、互不覆盖，**全程无需接触环境变量**；内置 DeepSeek、Gemini Live、通义千问 Omni、Kimi、智谱 GLM、Claude、OpenAI、本地 Ollama 等预设，密钥通过 stdin 写入 ACL 私有文件。
 - **完整的生态接入**：一键为 Claude Code、Codex、Cursor、OpenCode 等注册 MCP 工具；查看用量趋势、操作历史轨迹回放与记忆库管理。
 
 **启动图形界面：**
@@ -66,7 +66,7 @@ deskdive-gui
 # 方式二：通过 CLI 拉起图形界面
 deskdive gui
 ```
-> 源码构建与目录结构详见 [gui/README.md](gui/README.md)。原版终端界面仍可通过 `deskdive ui` 使用。
+> 源码构建与目录结构详见 [gui/README.md](gui/README.md)；继续开发请阅读 [开发交接文档 HANDOVER.zh-CN.md](HANDOVER.zh-CN.md)（AI Agent 见 [AGENTS.md](AGENTS.md)）。原版终端界面仍可通过 `deskdive ui` 使用。
 
 ---
 

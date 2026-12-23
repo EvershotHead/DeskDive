@@ -17,7 +17,6 @@ import {
   ShieldCheck,
   Trash2,
   Pencil,
-  X,
   Lock,
   Link2,
 } from "lucide-react";
@@ -55,7 +54,6 @@ interface Preset {
   kind: string;
   model: string;
   endpoint: string;
-  apiKeyEnv: string;
   liveVoice?: boolean;
   region?: "beijing" | "singapore";
   color: string;
@@ -72,7 +70,6 @@ const PRESETS: Preset[] = [
     kind: "deepseek-chat",
     model: "deepseek-chat",
     endpoint: "https://api.deepseek.com",
-    apiKeyEnv: "DEEPSEEK_API_KEY",
     color: "#4D6BFE",
     modelHint: "deepseek-chat / deepseek-reasoner",
   },
@@ -85,7 +82,6 @@ const PRESETS: Preset[] = [
     kind: "gemini-live",
     model: "gemini-4-live",
     endpoint: "",
-    apiKeyEnv: "GEMINI_API_KEY",
     liveVoice: true,
     color: "#4285F4",
   },
@@ -98,7 +94,6 @@ const PRESETS: Preset[] = [
     kind: "qwen-omni-realtime",
     model: "qwen3.8-omni-flash-realtime",
     endpoint: "",
-    apiKeyEnv: "DASHSCOPE_API_KEY",
     liveVoice: true,
     region: "beijing",
     color: "#7C3AED",
@@ -112,7 +107,6 @@ const PRESETS: Preset[] = [
     kind: "gemini-http",
     model: "gemini-2.5-flash",
     endpoint: "",
-    apiKeyEnv: "GEMINI_API_KEY",
     color: "#0EA5E9",
   },
   {
@@ -124,7 +118,6 @@ const PRESETS: Preset[] = [
     kind: "openai-compat",
     model: "kimi-latest",
     endpoint: "https://api.moonshot.cn/v1",
-    apiKeyEnv: "MOONSHOT_API_KEY",
     color: "#111827",
   },
   {
@@ -136,7 +129,6 @@ const PRESETS: Preset[] = [
     kind: "openai-compat",
     model: "glm-4v-flash",
     endpoint: "https://open.bigmodel.cn/api/paas/v4",
-    apiKeyEnv: "ZHIPU_API_KEY",
     color: "#3B82F6",
     modelHint: "glm-4v-flash / glm-4.5v",
   },
@@ -149,7 +141,6 @@ const PRESETS: Preset[] = [
     kind: "openai-compat",
     model: "gpt-4o",
     endpoint: "https://api.openai.com/v1",
-    apiKeyEnv: "OPENAI_API_KEY",
     color: "#10A37F",
   },
   {
@@ -161,7 +152,6 @@ const PRESETS: Preset[] = [
     kind: "anthropic",
     model: "claude-3-7-sonnet-latest",
     endpoint: "",
-    apiKeyEnv: "ANTHROPIC_API_KEY",
     color: "#D97757",
   },
   {
@@ -173,7 +163,6 @@ const PRESETS: Preset[] = [
     kind: "ollama",
     model: "qwen2.5vl:7b",
     endpoint: "http://127.0.0.1:11434",
-    apiKeyEnv: "",
     color: "#64748B",
     modelHint: "运行 ollama list 查看本地已安装模型标签",
   },
@@ -186,18 +175,27 @@ const PRESETS: Preset[] = [
     kind: "openai-compat",
     model: "",
     endpoint: "",
-    apiKeyEnv: "OPENAI_API_KEY",
     color: "#EE5A36",
   },
 ];
+
+function isKeylessKind(kind: string, endpoint?: string | null): boolean {
+  if (kind.trim() === "ollama") return true;
+  if (
+    kind.trim() === "openai-compat" &&
+    endpoint &&
+    (endpoint.includes("127.0.0.1") || endpoint.includes("localhost"))
+  ) {
+    return true;
+  }
+  return ["openai-grounding", "vla-msgpack", "systemone", "os_then_vlx"].includes(kind.trim());
+}
 
 interface ProviderForm {
   name: string;
   kind: string;
   model: string;
   endpoint: string;
-  apiKeyEnv: string;
-  credentialName: string;
   thinking: string; // "default" | "true" | "false"
   protocol: string;
   region: "beijing" | "singapore";
@@ -206,6 +204,8 @@ interface ProviderForm {
   visionMaxEdge: string;
   timeoutSecs: string;
   liveVoice: boolean;
+  apiKey: string;
+  clearKey: boolean;
 }
 
 function formFromProvider(name: string, p?: ProviderConfig, preset?: Preset): ProviderForm {
@@ -214,8 +214,6 @@ function formFromProvider(name: string, p?: ProviderConfig, preset?: Preset): Pr
     kind: p?.kind ?? preset?.kind ?? "openai-compat",
     model: p?.model ?? preset?.model ?? "",
     endpoint: p?.endpoint ?? preset?.endpoint ?? "",
-    apiKeyEnv: p?.api_key_env ?? preset?.apiKeyEnv ?? "",
-    credentialName: p?.credential_name ?? "",
     thinking:
       p?.thinking === true ? "true" : p?.thinking === false ? "false" : "default",
     protocol: p?.protocol ?? "",
@@ -225,6 +223,8 @@ function formFromProvider(name: string, p?: ProviderConfig, preset?: Preset): Pr
     visionMaxEdge: p?.vision_max_edge ? String(p.vision_max_edge) : "",
     timeoutSecs: p?.timeout_secs ? String(p.timeout_secs) : "",
     liveVoice: preset?.liveVoice ?? (p?.kind === "gemini-live" || p?.kind === "qwen-omni-realtime"),
+    apiKey: "",
+    clearKey: false,
   };
 }
 
@@ -235,8 +235,9 @@ function tomlProvider(f: ProviderForm): ProviderConfig {
     kind: f.kind.trim(),
     endpoint: s(f.endpoint),
     model: s(f.model),
-    api_key_env: s(f.apiKeyEnv),
-    credential_name: s(f.credentialName),
+    // API key slot assignment is handled atomically by the Rust save_provider command.
+    api_key_env: null,
+    credential_name: null,
     protocol: s(f.protocol),
     thinking: f.thinking === "default" ? null : f.thinking === "true",
     reasoning_effort: s(f.reasoningEffort),
@@ -257,7 +258,7 @@ function routeParts(r: RoleRoute | undefined): { provider: string; model: string
 }
 
 export default function ModelsPage() {
-  const { configBundle, refreshConfig, connected, setNeedsRestartHint } = useApp();
+  const { configBundle, refreshConfig, setNeedsRestartHint } = useApp();
   const { t, locale } = useI18n();
   const toast = useToast();
 
@@ -273,16 +274,18 @@ export default function ModelsPage() {
   const [activePreset, setActivePreset] = useState<string>("deepseek");
   const [bindAsBrain, setBindAsBrain] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [showFormKey, setShowFormKey] = useState(false);
 
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
 
-  // Credentials form
-  const [credName, setCredName] = useState("");
-  const [credValue, setCredValue] = useState("");
-  const [showSecret, setShowSecret] = useState(false);
-  const [credSaving, setCredSaving] = useState(false);
-  const [credDelete, setCredDelete] = useState<string | null>(null);
+  // Quick per-provider key modal
+  const [quickKeyName, setQuickKeyName] = useState<string | null>(null);
+  const [quickKeyValue, setQuickKeyValue] = useState("");
+  const [quickKeyShow, setQuickKeyShow] = useState(false);
+  const [quickKeyBusy, setQuickKeyBusy] = useState(false);
+  const [clearKeyTarget, setClearKeyTarget] = useState<string | null>(null);
+  const [clearKeyBusy, setClearKeyBusy] = useState(false);
 
   const [modelDrafts, setModelDrafts] = useState<Record<string, string>>({});
   const [bindingRole, setBindingRole] = useState<string | null>(null);
@@ -296,38 +299,52 @@ export default function ModelsPage() {
       const list = await api.listCredentials();
       setCredentials(list);
     } catch {
-      // Ignore on first run if directory does not exist yet.
+      // Ignore before store directory is initialized.
     }
   }, []);
 
   useEffect(() => {
     loadCredentials();
-  }, [loadCredentials, configBundle?.exists]);
+  }, [loadCredentials, configBundle]);
 
-  const keyStatus = (name: string, p: ProviderConfig): { label: string; tone: string } => {
-    const keyName = p.credential_name || p.api_key_env;
-    const noKeyKind = p.kind === "ollama" || p.kind === "openai-grounding" || p.kind === "vla-msgpack" || p.kind === "systemone" || p.kind === "os_then_vlx";
-    if (!keyName && noKeyKind) return { label: locale === "zh-CN" ? "免密钥（本地）" : "Keyless (local)", tone: "blue" };
-    if (!keyName) return { label: locale === "zh-CN" ? "默认密钥名" : "Default env", tone: "muted" };
-    if (credentials.includes(keyName)) return { label: locale === "zh-CN" ? "已配置密钥" : "Key stored", tone: "green" };
-    return { label: locale === "zh-CN" ? "待填密钥" : "Key missing", tone: "amber" };
+  const hasStoredKey = (p: ProviderConfig): boolean => {
+    if (p.credential_name && credentials.includes(p.credential_name)) return true;
+    if (p.api_key_env && credentials.includes(p.api_key_env)) return true;
+    return false;
   };
 
-  const openAdd = () => {
+  const keyStatus = (p: ProviderConfig): { label: string; tone: string; hasKey: boolean } => {
+    const keyless = isKeylessKind(p.kind, p.endpoint);
+    const stored = hasStoredKey(p);
+    if (stored) return { label: locale === "zh-CN" ? "已设置密钥" : "Key saved", tone: "green", hasKey: true };
+    if (keyless) return { label: locale === "zh-CN" ? "免密钥（本地）" : "Keyless (local)", tone: "blue", hasKey: false };
+    return { label: locale === "zh-CN" ? "未设置密钥" : "Key missing", tone: "amber", hasKey: false };
+  };
+
+  const openAdd = (preset?: Preset) => {
     setOriginalName(null);
-    setActivePreset("deepseek");
-    setForm(formFromProvider(PRESETS[0].name, undefined, PRESETS[0]));
+    const p = preset ?? PRESETS[0];
+    setActivePreset(p.id);
+    let nextName = p.name;
+    if (providers[nextName]) {
+      let i = 2;
+      while (providers[`${p.name}_${i}`]) i++;
+      nextName = `${p.name}_${i}`;
+    }
+    setForm(formFromProvider(nextName, undefined, p));
     setBindAsBrain(true);
+    setShowFormKey(false);
     setEditorOpen(true);
   };
 
-  const openEdit = (name: string) => {
+  const openEdit = (name: string, focusKey = false) => {
     const p = providers[name];
     if (!p) return;
     setOriginalName(name);
     setActivePreset("");
     setForm(formFromProvider(name, p));
     setBindAsBrain(false);
+    setShowFormKey(focusKey);
     setEditorOpen(true);
   };
 
@@ -339,7 +356,7 @@ export default function ModelsPage() {
       while (providers[`${p.name}_${i}`]) i++;
       nextName = `${p.name}_${i}`;
     }
-    setForm(formFromProvider(nextName, undefined, p));
+    setForm({ ...formFromProvider(nextName, undefined, p), apiKey: form.apiKey, clearKey: false });
     setBindAsBrain(true);
   };
 
@@ -360,26 +377,32 @@ export default function ModelsPage() {
       toast.warning(locale === "zh-CN" ? "该类型模型必须明确填写模型 ID（model）。" : "Model ID is required.");
       return;
     }
+    if (form.apiKey.includes("\n") || form.apiKey.includes("\r")) {
+      toast.warning(locale === "zh-CN" ? "API 密钥请粘贴单行字符串，不要包含换行。" : "API key must be single-line.");
+      return;
+    }
     setSaving(true);
     try {
-      await api.saveProvider(name, tomlProvider(form), originalName);
-      if (!originalName && name !== form.name.trim()) {
-        // Should not happen, names match.
-      }
-      if (bindAsBrain || originalName) {
-        if (bindAsBrain) {
-          await api.bindRole("brain", name, form.model.trim() || null);
-          if (form.liveVoice) {
-            await api.bindRole("speech", "passthrough");
-          }
+      await api.saveProvider(
+        name,
+        tomlProvider(form),
+        originalName,
+        form.apiKey.trim() || null,
+        form.clearKey
+      );
+      if (bindAsBrain) {
+        await api.bindRole("brain", name, form.model.trim() || null);
+        if (form.liveVoice) {
+          await api.bindRole("speech", "passthrough");
         }
       }
       await refreshConfig();
+      await loadCredentials();
       setNeedsRestartHint(true);
       toast.success(
         locale === "zh-CN"
-          ? `供应商「${name}」已保存${bindAsBrain ? "并设为 Brain 主模型" : ""}。重启守护进程后生效。`
-          : "Provider saved."
+          ? `供应商「${name}」已保存${form.apiKey.trim() ? "，API 密钥已独立保存到本机" : ""}${bindAsBrain ? "并设为 Brain 主模型" : ""}。重启守护进程后生效。`
+          : "Provider and API key saved."
       );
       setEditorOpen(false);
     } catch (e) {
@@ -411,7 +434,6 @@ export default function ModelsPage() {
     if (!deleteTarget) return;
     setDeleteBusy(true);
     try {
-      // Rebind roles referencing this provider back to safe defaults first.
       for (const role of ROLES) {
         const rp = routeParts(routing?.[role]).provider;
         if (rp === deleteTarget) {
@@ -430,6 +452,7 @@ export default function ModelsPage() {
       }
       await api.removeProvider(deleteTarget);
       await refreshConfig();
+      await loadCredentials();
       setNeedsRestartHint(true);
       toast.success(locale === "zh-CN" ? "供应商已删除" : "Provider removed");
       setDeleteTarget(null);
@@ -450,33 +473,51 @@ export default function ModelsPage() {
     }
   };
 
-  const saveCred = async () => {
-    if (!credName.trim() || !credValue.trim()) {
-      toast.warning(locale === "zh-CN" ? "请填写密钥名称和密钥值。" : "Enter key name and value.");
+  const openQuickKeyModal = (name: string) => {
+    setQuickKeyName(name);
+    setQuickKeyValue("");
+    setQuickKeyShow(false);
+  };
+
+  const saveQuickKey = async () => {
+    if (!quickKeyName || !quickKeyValue.trim()) return;
+    if (quickKeyValue.includes("\n") || quickKeyValue.includes("\r")) {
+      toast.warning(locale === "zh-CN" ? "API 密钥请粘贴单行字符串。" : "Single-line key only.");
       return;
     }
-    setCredSaving(true);
+    setQuickKeyBusy(true);
     try {
-      await api.setCredential(credName.trim(), credValue);
-      setCredValue("");
+      await api.setProviderApiKey(quickKeyName, quickKeyValue.trim());
+      await refreshConfig();
       await loadCredentials();
-      toast.success(locale === "zh-CN" ? "密钥已安全保存到本机私有文件（仅当前用户可读）。" : "Credential saved securely.");
+      setNeedsRestartHint(true);
+      toast.success(
+        locale === "zh-CN"
+          ? `已为「${quickKeyName}」单独保存 API 密钥。若该模型已被守护进程加载，请重启守护进程使其生效。`
+          : "API key saved for this provider."
+      );
+      setQuickKeyName(null);
     } catch (e) {
       toast.error(friendlyError(e, locale));
     } finally {
-      setCredSaving(false);
+      setQuickKeyBusy(false);
     }
   };
 
-  const removeCred = async () => {
-    if (!credDelete) return;
+  const clearProviderKey = async () => {
+    if (!clearKeyTarget) return;
+    setClearKeyBusy(true);
     try {
-      await api.removeCredential(credDelete);
+      await api.clearProviderApiKey(clearKeyTarget);
+      await refreshConfig();
       await loadCredentials();
-      toast.success(locale === "zh-CN" ? "密钥已删除" : "Credential removed");
-      setCredDelete(null);
+      setNeedsRestartHint(true);
+      toast.success(locale === "zh-CN" ? `已清除「${clearKeyTarget}」的 API 密钥` : "Key cleared");
+      setClearKeyTarget(null);
     } catch (e) {
       toast.error(friendlyError(e, locale));
+    } finally {
+      setClearKeyBusy(false);
     }
   };
 
@@ -533,22 +574,25 @@ export default function ModelsPage() {
     return model ? `${base} · ${model}` : base;
   };
 
+  const editingHasKey = originalName && providers[originalName] ? keyStatus(providers[originalName]).hasKey : false;
+  const formKeyless = isKeylessKind(form.kind, form.endpoint);
+
   return (
     <div className="p-6">
       <PageHeader
         title={t("nav.models")}
         subtitle={
           locale === "zh-CN"
-            ? "配置模型供应商、角色分工与 API 密钥。修改模型路由后重启守护进程即可生效。"
-            : "Configure providers, five-role routing and API credentials."
+            ? "配置模型供应商、角色分工与 API 密钥。添加供应商时直接填入 API Key 即可独立保存。"
+            : "Configure providers, five-role routing and per-provider API keys."
         }
         actions={
           <>
-            <button className="btn-secondary" onClick={openAdd} title={locale === "zh-CN" ? "从内置预设快速创建" : "Add from preset"}>
+            <button className="btn-secondary" onClick={() => openAdd()}>
               <Layers size={15} />
               {locale === "zh-CN" ? "预设模板添加" : "Add from preset"}
             </button>
-            <button className="btn-primary" onClick={openAdd}>
+            <button className="btn-primary" onClick={() => openAdd()}>
               <Plus size={16} />
               {locale === "zh-CN" ? "添加供应商" : "Add provider"}
             </button>
@@ -572,10 +616,6 @@ export default function ModelsPage() {
         </div>
       )}
 
-      {cfg?.version && cfg.version !== 1 ? (
-        <div className="card mb-4 p-4 text-amber-c text-xs">检测到旧版配置，请先在「偏好设置」中查看或迁移。</div>
-      ) : null}
-
       {/* Inner tabs */}
       <div className="mb-5 flex items-center gap-1 rounded-xl bg-[var(--bg-card)] border p-1 w-fit" style={{ borderColor: "var(--border)" }}>
         <button
@@ -590,19 +630,15 @@ export default function ModelsPage() {
           onClick={() => setTab("credentials")}
         >
           <KeyRound size={13} className="mr-1.5 inline" />
-          API {locale === "zh-CN" ? "密钥管理" : "Keys"}
-          {credentials.length > 0 && (
-            <span className="ml-1.5 badge bg-[var(--bg-elevated)] muted">{credentials.length}</span>
-          )}
+          {locale === "zh-CN" ? "API 密钥管理" : "API Keys"}
         </button>
-        <button className="btn-ghost btn-sm ml-1" onClick={() => refreshConfig()} title={t("common.refresh")}>
+        <button className="btn-ghost btn-sm ml-1" onClick={() => { refreshConfig(); loadCredentials(); }} title={t("common.refresh")}>
           <RefreshCw size={13} />
         </button>
       </div>
 
       {tab === "routing" ? (
         <>
-          {/* Five-role routing */}
           <div className="mb-3 flex items-center justify-between">
             <h2 className="text-[14px] font-semibold">{locale === "zh-CN" ? "五角色推理路由" : "Five-Role Inference Routing"}</h2>
             <span className="text-[11px] subtle">
@@ -678,7 +714,6 @@ export default function ModelsPage() {
             })}
           </div>
 
-          {/* Provider list */}
           <div className="mb-3 flex items-center justify-between">
             <h2 className="text-[14px] font-semibold">
               {locale === "zh-CN" ? "已配置的模型供应商" : "Configured Providers"}
@@ -694,7 +729,7 @@ export default function ModelsPage() {
               </h3>
               <p className="mt-1.5 max-w-md text-xs muted leading-relaxed">
                 {locale === "zh-CN"
-                  ? "DeskDive 支持 DeepSeek、Gemini Live、通义千问、Kimi、智谱、Claude、本地 Ollama 以及任意 OpenAI 兼容接口。从预设模板添加只需填入 API Key。"
+                  ? "支持 DeepSeek、Gemini Live、通义千问、Kimi、智谱、Claude、本地 Ollama 以及任意 OpenAI 兼容接口。选预设模板后只需粘贴 API Key 即可。"
                   : "Add DeepSeek, Gemini, Qwen, OpenAI-compatible or local Ollama providers in seconds."}
               </p>
               <div className="mt-5 flex flex-wrap justify-center gap-2.5">
@@ -702,16 +737,13 @@ export default function ModelsPage() {
                   <button
                     key={p.id}
                     className="btn-secondary btn-sm"
-                    onClick={() => {
-                      openAdd();
-                      choosePreset(p);
-                    }}
+                    onClick={() => openAdd(p)}
                   >
                     <span className="h-2 w-2 rounded-full" style={{ background: p.color }} />
                     {p.title}
                   </button>
                 ))}
-                <button className="btn-primary btn-sm" onClick={openAdd}>
+                <button className="btn-primary btn-sm" onClick={() => openAdd()}>
                   <Plus size={13} />
                   {locale === "zh-CN" ? "查看更多预设" : "More presets"}
                 </button>
@@ -720,7 +752,7 @@ export default function ModelsPage() {
           ) : (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
               {Object.entries(providers).map(([name, p]) => {
-                const ks = keyStatus(name, p);
+                const ks = keyStatus(p);
                 const pr = probes[name];
                 return (
                   <div key={name} className="card flex flex-col p-4">
@@ -751,12 +783,26 @@ export default function ModelsPage() {
                         <span className="mono truncate" title={p.model ?? undefined}>{p.model || "（按角色默认）"}</span>
                       </div>
                       <div className="flex justify-between gap-3">
-                        <span className="muted shrink-0">{locale === "zh-CN" ? "端点" : "Endpoint"}</span>
+                        <span className="muted shrink-0">{locale === "zh-CN" ? "接口" : "Endpoint"}</span>
                         <span className="mono truncate subtle" title={p.endpoint ?? undefined}>{p.endpoint || "默认端点"}</span>
                       </div>
-                      <div className="flex justify-between gap-3">
-                        <span className="muted shrink-0">{locale === "zh-CN" ? "密钥变量" : "Key var"}</span>
-                        <span className="mono truncate subtle">{p.credential_name || p.api_key_env || "—"}</span>
+                      <div className="flex justify-between items-center gap-2">
+                        <span className="muted shrink-0">API 密钥</span>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          {ks.hasKey ? (
+                            <span className="mono text-[11px] subtle tracking-widest">••••••••</span>
+                          ) : (
+                            <span className="text-[11px] subtle">{isKeylessKind(p.kind, p.endpoint) ? "无需密钥" : "未填写"}</span>
+                          )}
+                          {!isKeylessKind(p.kind, p.endpoint) || ks.hasKey ? (
+                            <button
+                              className="btn-ghost btn-sm h-6 px-1.5 text-[11px] text-brand-c"
+                              onClick={() => openQuickKeyModal(name)}
+                            >
+                              {ks.hasKey ? "更换" : "填写"}
+                            </button>
+                          ) : null}
+                        </div>
                       </div>
                     </div>
 
@@ -792,7 +838,7 @@ export default function ModelsPage() {
                     )}
                     <p className="mt-2 text-[10.5px] subtle leading-relaxed">
                       {locale === "zh-CN"
-                        ? "注：无密钥连通性测试不发送你的密钥（401 表示端点在线但需认证，属正常现象）。"
+                        ? "注：「测试连接」只探测端点连通性、不发送密钥；401 表示端点在线但需鉴权。"
                         : "Note: probe checks reachability without sending secrets."}
                     </p>
 
@@ -826,127 +872,74 @@ export default function ModelsPage() {
           )}
         </>
       ) : (
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-5">
-          <div className="space-y-4 lg:col-span-3">
-            <div className="card p-5">
-              <div className="section-title mb-3">
+        <div className="max-w-4xl space-y-4">
+          <div className="card p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+              <div className="section-title">
                 <Lock size={16} className="text-green-c" />
-                {locale === "zh-CN" ? "私有密钥文件（推荐）" : "Private credential store"}
+                {locale === "zh-CN" ? "按供应商独立管理 API 密钥" : "Per-provider API keys"}
               </div>
-              <p className="text-xs muted leading-relaxed">
-                {locale === "zh-CN"
-                  ? "密钥保存在 ~/.config/deskdive/env 文件中。Windows 上会自动设置 ACL，仅当前 Windows 用户 SID 可读写。写入过程通过标准输入传递，不会出现在命令行参数或配置文件里。"
-                  : "Credentials are stored in ~/.config/deskdive/env with owner-only permissions."}
-              </p>
-
-              <div className="mt-4 space-y-3">
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium">
-                    {locale === "zh-CN" ? "密钥名称（即环境变量名）" : "Credential name (env var)"}
-                  </label>
-                  <input
-                    className="input mono"
-                    value={credName}
-                    onChange={(e) => setCredName(e.target.value)}
-                    placeholder="DEEPSEEK_API_KEY"
-                  />
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {Array.from(
-                      new Set(
-                        [
-                          "DEEPSEEK_API_KEY",
-                          "GEMINI_API_KEY",
-                          "OPENAI_API_KEY",
-                          "ANTHROPIC_API_KEY",
-                          "DASHSCOPE_API_KEY",
-                          "MOONSHOT_API_KEY",
-                          "ZHIPU_API_KEY",
-                          ...Object.values(providers)
-                            .map((p) => p.credential_name || p.api_key_env)
-                            .filter(Boolean),
-                        ]
-                      )
-                    ).slice(0, 10)
-                      .map((k) => (
-                        <button
-                          key={k}
-                          className="badge bg-[var(--bg-input)] muted hover:text-brand-c cursor-pointer mono border"
-                          style={{ borderColor: "var(--border)" }}
-                          onClick={() => setCredName(String(k))}
-                        >
-                          {k}
-                        </button>
-                      ))}
-                  </div>
-                </div>
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium">{locale === "zh-CN" ? "密钥值" : "Secret value"}</label>
-                  <div className="relative">
-                    <input
-                      className="input mono pr-10"
-                      type={showSecret ? "text" : "password"}
-                      value={credValue}
-                      onChange={(e) => setCredValue(e.target.value)}
-                      onKeyDown={(e) => e.key === "Enter" && saveCred()}
-                      placeholder="sk-..."
-                      autoComplete="off"
-                    />
-                    <button
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 subtle hover:text-[var(--text)]"
-                      onClick={() => setShowSecret((v) => !v)}
-                    >
-                      {showSecret ? <EyeOff size={15} /> : <Eye size={15} />}
-                    </button>
-                  </div>
-                </div>
-                <button className="btn-primary" disabled={credSaving} onClick={saveCred}>
-                  {credSaving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
-                  {locale === "zh-CN" ? "保存密钥" : "Save credential"}
-                </button>
-              </div>
+              <button className="btn-secondary btn-sm" onClick={() => { loadCredentials(); refreshConfig(); }}>
+                <RefreshCw size={12} />
+                {t("common.refresh")}
+              </button>
             </div>
-          </div>
+            <p className="text-xs muted leading-relaxed">
+              {locale === "zh-CN"
+                ? "每个供应商的 API 密钥单独保存在本机私有文件中（Windows 上仅你当前账户可读写），互不影响、互不覆盖。点击「设置密钥」直接粘贴密钥即可，无需填写任何环境变量名。"
+                : "Each provider stores its own API key independently in the owner-only credential file."}
+            </p>
 
-          <div className="lg:col-span-2">
-            <div className="card p-5">
-              <div className="flex items-center justify-between mb-3">
-                <div className="section-title">
-                  <KeyRound size={15} className="text-brand-c" />
-                  {locale === "zh-CN" ? "已保存的密钥条目" : "Stored entries"}
+            {Object.keys(providers).length === 0 ? (
+              <div className="mt-5 rounded-xl bg-[var(--bg-input)] p-6 text-center text-xs muted border" style={{ borderColor: "var(--border)" }}>
+                还没有配置模型供应商。请先到「角色路由与供应商」添加供应商，在添加时即可直接填入 API 密钥。
+                <div className="mt-3">
+                  <button className="btn-primary btn-sm" onClick={() => openAdd()}>
+                    <Plus size={13} /> 添加供应商
+                  </button>
                 </div>
-                <button className="btn-ghost btn-sm h-7 px-2" onClick={loadCredentials}>
-                  <RefreshCw size={12} />
-                </button>
               </div>
-              {credentials.length === 0 ? (
-                <p className="py-6 text-center text-xs subtle">
-                  {locale === "zh-CN" ? "尚未在私有文件中保存密钥。" : "No credentials stored yet."}
-                </p>
-              ) : (
-                <div className="space-y-2">
-                  {credentials.map((k) => (
+            ) : (
+              <div className="mt-4 space-y-2.5">
+                {Object.entries(providers).map(([name, p]) => {
+                  const ks = keyStatus(p);
+                  return (
                     <div
-                      key={k}
-                      className="flex items-center justify-between rounded-xl border px-3 py-2.5"
+                      key={name}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3"
                       style={{ borderColor: "var(--border)", background: "var(--bg-input)" }}
                     >
-                      <div className="min-w-0">
-                        <div className="mono text-xs font-medium truncate">{k}</div>
-                        <div className="mono text-[11px] subtle tracking-widest">••••••••••••</div>
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="rounded-lg p-2 bg-brand-soft">
+                          <KeyRound size={15} className="text-brand-c" />
+                        </div>
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-[13px] font-semibold">{name}</span>
+                            <span className="badge bg-[var(--bg-elevated)] muted mono text-[10px]">{p.kind}</span>
+                            <ToneBadge tone={ks.tone}>{ks.label}</ToneBadge>
+                          </div>
+                          <div className="mt-1 text-[11px] subtle">
+                            模型：{p.model || "按默认"} · {ks.hasKey ? "密钥已保存在本机私有文件（••••••••）" : isKeylessKind(p.kind, p.endpoint) ? "本地模型通常无需密钥" : "尚未填入 API 密钥"}
+                          </div>
+                        </div>
                       </div>
-                      <button className="btn-ghost btn-sm h-7 w-7 p-0 hover:text-red-c" onClick={() => setCredDelete(k)}>
-                        <Trash2 size={13} />
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <button className="btn-primary btn-sm" onClick={() => openQuickKeyModal(name)}>
+                          <KeyRound size={12} />
+                          {ks.hasKey ? "更换密钥" : "设置密钥"}
+                        </button>
+                        {ks.hasKey && (
+                          <button className="btn-ghost btn-sm hover:text-red-c" onClick={() => setClearKeyTarget(name)}>
+                            清除
+                          </button>
+                        )}
+                      </div>
                     </div>
-                  ))}
-                </div>
-              )}
-              <p className="mt-4 text-[11px] muted leading-relaxed">
-                {locale === "zh-CN"
-                  ? "提示：如果你已经通过 Windows 系统环境变量设置了同名 API Key，DeskDive 会优先读取系统环境变量。"
-                  : "System environment variables take precedence over stored entries."}
-              </p>
-            </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -956,7 +949,7 @@ export default function ModelsPage() {
         open={editorOpen}
         onClose={() => setEditorOpen(false)}
         title={originalName ? `${t("common.edit")}：${originalName}` : locale === "zh-CN" ? "添加模型供应商" : "Add Provider"}
-        subtitle={locale === "zh-CN" ? "选择预设模板可自动填充接口地址与密钥变量名，你只需填入模型与 API Key。" : "Pick a preset and fill in model and API key."}
+        subtitle={locale === "zh-CN" ? "选择预设可自动填好接口地址和模型，再直接粘贴 API 密钥保存即可。" : "Pick a preset and paste your API key."}
         maxWidth="max-w-3xl"
         footer={
           <>
@@ -1005,7 +998,7 @@ export default function ModelsPage() {
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
             <label className="mb-1.5 block text-xs font-medium">
-              {locale === "zh-CN" ? "配置名称（英文标识）" : "Profile name"} <span className="text-brand-c">*</span>
+              {locale === "zh-CN" ? "供应商名称（自定义标识）" : "Profile name"} <span className="text-brand-c">*</span>
             </label>
             <input
               className="input mono"
@@ -1014,7 +1007,7 @@ export default function ModelsPage() {
               onChange={(e) => setForm({ ...form, name: e.target.value })}
               placeholder="deepseek"
             />
-            <p className="mt-1 text-[10.5px] subtle">用于路由引用，如 deepseek / live / custom</p>
+            <p className="mt-1 text-[10.5px] subtle">用于区分不同供应商，如 deepseek、kimi</p>
           </div>
           <div>
             <label className="mb-1.5 block text-xs font-medium">协议类型 (kind) <span className="text-brand-c">*</span></label>
@@ -1029,7 +1022,6 @@ export default function ModelsPage() {
                   liveVoice: v === "gemini-live" || v === "qwen-omni-realtime",
                   model: form.model || preset?.model || "",
                   endpoint: form.endpoint || preset?.endpoint || "",
-                  apiKeyEnv: form.apiKeyEnv || preset?.apiKeyEnv || "",
                 });
               }}
               options={[
@@ -1055,6 +1047,62 @@ export default function ModelsPage() {
               ] : [{ value: form.kind, label: form.kind }, { value: "openai-compat", label: "openai-compat" }]}
             />
           </div>
+
+          {/* Direct per-provider API key input */}
+          <div className="sm:col-span-2 rounded-xl border p-3.5" style={{ borderColor: form.apiKey.trim() ? "var(--accent-border)" : "var(--border)", background: "var(--bg-input)" }}>
+            <label className="mb-1.5 flex items-center justify-between text-xs font-semibold">
+              <span className="flex items-center gap-1.5">
+                <KeyRound size={13} className="text-brand-c" />
+                API 密钥 {formKeyless && <span className="font-normal subtle">（本地模型可留空）</span>}
+              </span>
+              {editingHasKey && !form.clearKey && <ToneBadge tone="green">已保存密钥</ToneBadge>}
+              {form.clearKey && <ToneBadge tone="amber">保存后将清除密钥</ToneBadge>}
+            </label>
+            <div className="relative">
+              <input
+                className="input mono pr-10"
+                type={showFormKey ? "text" : "password"}
+                value={form.apiKey}
+                disabled={form.clearKey}
+                onChange={(e) => setForm({ ...form, apiKey: e.target.value, clearKey: false })}
+                placeholder={
+                  form.clearKey
+                    ? "已标记清除密钥，保存后生效"
+                    : editingHasKey
+                    ? "已保存密钥（输入新密钥即覆盖，留空保持不变）"
+                    : formKeyless
+                    ? "本地模型无需填写，直接留空即可"
+                    : "直接粘贴你的 API 密钥（例如 sk-...）"
+                }
+                autoComplete="off"
+              />
+              <button
+                type="button"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 subtle hover:text-[var(--text)]"
+                onClick={() => setShowFormKey((v) => !v)}
+                title={showFormKey ? "隐藏密钥" : "显示密钥"}
+              >
+                {showFormKey ? <EyeOff size={15} /> : <Eye size={15} />}
+              </button>
+            </div>
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] subtle">
+              <span>
+                {formKeyless
+                  ? "本地服务默认免密钥；如你的本地网关要求鉴权，也可以填入密钥。"
+                  : "密钥仅保存在本机私有文件中（仅你的账户可读），每个供应商独立保存互不覆盖。"}
+              </span>
+              {editingHasKey && (
+                <button
+                  type="button"
+                  className={`text-[11px] font-medium ${form.clearKey ? "text-blue-c" : "text-red-c hover:underline"}`}
+                  onClick={() => setForm({ ...form, clearKey: !form.clearKey, apiKey: "" })}
+                >
+                  {form.clearKey ? "取消清除" : "清除已保存密钥"}
+                </button>
+              )}
+            </div>
+          </div>
+
           <div>
             <label className="mb-1.5 block text-xs font-medium">
               {locale === "zh-CN" ? "模型 ID" : "Model ID"}
@@ -1073,30 +1121,12 @@ export default function ModelsPage() {
             />
           </div>
           <div>
-            <label className="mb-1.5 block text-xs font-medium">{locale === "zh-CN" ? "接口地址 (endpoint)" : "Endpoint URL"}</label>
+            <label className="mb-1.5 block text-xs font-medium">{locale === "zh-CN" ? "接口地址" : "Endpoint URL"}</label>
             <input
               className="input mono"
               value={form.endpoint}
               onChange={(e) => setForm({ ...form, endpoint: e.target.value })}
               placeholder="https://api.example.com/v1（留空使用默认）"
-            />
-          </div>
-          <div>
-            <label className="mb-1.5 block text-xs font-medium">{locale === "zh-CN" ? "API 密钥环境变量名" : "API key env name"}</label>
-            <input
-              className="input mono"
-              value={form.apiKeyEnv}
-              onChange={(e) => setForm({ ...form, apiKeyEnv: e.target.value })}
-              placeholder="DEEPSEEK_API_KEY"
-            />
-          </div>
-          <div>
-            <label className="mb-1.5 block text-xs font-medium">{locale === "zh-CN" ? "命名密钥槽位（可选）" : "Credential slot (optional)"}</label>
-            <input
-              className="input mono"
-              value={form.credentialName}
-              onChange={(e) => setForm({ ...form, credentialName: e.target.value })}
-              placeholder={locale === "zh-CN" ? "多账号时使用，留空则用上方变量名" : "Optional"}
             />
           </div>
 
@@ -1163,7 +1193,7 @@ export default function ModelsPage() {
         <div className="mt-4 rounded-xl border p-3" style={{ borderColor: "var(--border)", background: "var(--bg-input)" }}>
           <Toggle
             label={locale === "zh-CN" ? "同时设为 Brain 主模型" : "Bind as Brain model"}
-            desc={locale === "zh-CN" ? "保存后立即更新路由绑定（守护进程重启后加载新模型）。" : "Also bind this provider to the Brain role."}
+            desc={locale === "zh-CN" ? "保存后立即更新路由绑定（守护进程重启后加载新模型与密钥）。" : "Also bind this provider to the Brain role."}
             checked={bindAsBrain}
             onChange={setBindAsBrain}
           />
@@ -1173,11 +1203,67 @@ export default function ModelsPage() {
           <Link2 size={12} />
           <span>
             {locale === "zh-CN"
-              ? "保存后请到上方「API 密钥管理」填入对应的 API Key（也可提前保存）。"
-              : "Remember to store the matching API key afterwards."}
+              ? "提示：保存后若守护进程已在运行，点右上角循环箭头「重启守护进程」即可让新模型和密钥生效。"
+              : "Restart the daemon to apply new model and key settings."}
           </span>
         </div>
       </Modal>
+
+      {/* Quick per-provider API key modal */}
+      <Modal
+        open={quickKeyName !== null}
+        onClose={() => setQuickKeyName(null)}
+        title={quickKeyName ? `设置 API 密钥 — ${quickKeyName}` : ""}
+        subtitle="密钥将独立保存到本机私有文件，仅你的 Windows 账户可读取，不影响其他供应商。"
+        maxWidth="max-w-md"
+        footer={
+          <>
+            <button className="btn-secondary" onClick={() => setQuickKeyName(null)} disabled={quickKeyBusy}>
+              {t("common.cancel")}
+            </button>
+            <button className="btn-primary" disabled={quickKeyBusy || !quickKeyValue.trim()} onClick={saveQuickKey}>
+              {quickKeyBusy ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+              {t("common.save")}
+            </button>
+          </>
+        }
+      >
+        <label className="mb-1.5 block text-xs font-medium">API 密钥</label>
+        <div className="relative">
+          <input
+            className="input mono pr-10"
+            type={quickKeyShow ? "text" : "password"}
+            value={quickKeyValue}
+            onChange={(e) => setQuickKeyValue(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.nativeEvent.isComposing) saveQuickKey();
+            }}
+            placeholder="直接粘贴你的 API 密钥（sk-...）"
+            autoComplete="off"
+            autoFocus
+          />
+          <button
+            className="absolute right-2.5 top-1/2 -translate-y-1/2 subtle"
+            onClick={() => setQuickKeyShow((v) => !v)}
+            title={quickKeyShow ? "隐藏" : "显示"}
+          >
+            {quickKeyShow ? <EyeOff size={15} /> : <Eye size={15} />}
+          </button>
+        </div>
+        <p className="mt-2.5 text-[11px] subtle leading-relaxed">
+          如果守护进程当前正在运行，保存后请点击右上角「重启守护进程」让新密钥被模型加载。
+        </p>
+      </Modal>
+
+      <ConfirmDialog
+        open={clearKeyTarget !== null}
+        title={locale === "zh-CN" ? "清除 API 密钥" : "Clear API key"}
+        description={clearKeyTarget ? `确定清除「${clearKeyTarget}」已保存的 API 密钥吗？清除后该模型需要重新填入密钥才能调用。` : ""}
+        danger
+        loading={clearKeyBusy}
+        onClose={() => setClearKeyTarget(null)}
+        onConfirm={clearProviderKey}
+      />
 
       <ConfirmDialog
         open={deleteTarget !== null}
@@ -1193,21 +1279,6 @@ export default function ModelsPage() {
         loading={deleteBusy}
         onClose={() => setDeleteTarget(null)}
         onConfirm={removeProviderNow}
-      />
-
-      <ConfirmDialog
-        open={credDelete !== null}
-        title={locale === "zh-CN" ? "删除密钥条目" : "Delete credential"}
-        description={
-          credDelete
-            ? locale === "zh-CN"
-              ? `确定从私有密钥文件中删除「${credDelete}」吗？删除后使用它的模型将无法通过文件读取密钥。`
-              : `Delete credential "${credDelete}"?`
-            : ""
-        }
-        danger
-        onClose={() => setCredDelete(null)}
-        onConfirm={removeCred}
       />
     </div>
   );

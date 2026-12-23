@@ -285,6 +285,12 @@ export function friendlyError(err: any, locale: LocaleCode = "zh-CN"): string {
       return IPC_CODE_ZH[code];
     }
     const lower = raw.toLowerCase();
+    if (lower.includes("missing environment variable") || lower.includes("missing_env") || code === "missing_env") {
+      return "该供应商尚未配置 API 密钥，请到「模型与路由」编辑该供应商或直接为其填入 API 密钥。";
+    }
+    if (lower.includes("expected a credential reference") || lower.includes("single-line credential")) {
+      return "API 密钥格式无效：请填入单行密钥字符串，不要包含换行或引号。";
+    }
     if (lower.includes("os error 10061") || lower.includes("cannot find the file") || lower.includes("找不到指定的文件") || lower.includes("all pipe instances are busy")) {
       return "未连接到守护进程，请先点击右上角「启动守护进程」。";
     }
